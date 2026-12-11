@@ -432,7 +432,17 @@ def _human_size(num: int) -> str:
     return "%d B" % num
 
 
+def _utf8_console():
+    """Keep bullet/dash output readable on legacy Windows code pages (cp936 etc.)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv=None) -> int:
+    _utf8_console()
     ap = argparse.ArgumentParser(description="Inspect .ipa files for Pocket-iOS compatibility")
     ap.add_argument("ipas", nargs="+", help="one or more .ipa files")
     ap.add_argument("--json", action="store_true", help="emit machine-readable JSON")

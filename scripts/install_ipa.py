@@ -171,7 +171,17 @@ def report_instagram(vphoned: str, bundle_id: str = INSTAGRAM_BUNDLE_ID) -> None
               f"{{\"bundle_id\": \"{bundle_id}\"}}", flush=True)
 
 
+def _utf8_console():
+    """Keep bullet/dash output readable on legacy Windows code pages (cp936 etc.)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main():
+    _utf8_console()
     ap = argparse.ArgumentParser()
     ap.add_argument("--vphone-app", required=True)
     ap.add_argument("--vm", required=True)

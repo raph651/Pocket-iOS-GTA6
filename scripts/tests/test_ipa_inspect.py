@@ -185,6 +185,19 @@ class InspectTests(unittest.TestCase):
         self.assertIn("decrypted", line)
 
 
+    def test_main_survives_legacy_windows_code_page(self):
+        # A Chinese-locale console defaults to cp936; the bullet/dash output must not explode.
+        stream = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+        old = sys.stdout
+        sys.stdout = stream
+        try:
+            code = ipa_inspect.main([self.ipa(), "--no-color"])
+            stream.flush()
+        finally:
+            sys.stdout = old
+        self.assertEqual(code, 0)
+
+
 class InstallerIntegrationTests(unittest.TestCase):
     """The installer's preflight wrapper, without booting a VM."""
 
