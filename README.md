@@ -48,6 +48,7 @@
 - **Instant Zero-Wait Launch:** `Play-Pocket-iOS.bat` pre-boots headless iOS 27, syncs the clock, enables AssistiveTouch, and unlocks to the iOS Home Screen in the background while GTA VI loads.
 - **Persistent iPhone Storage:** Runs directly off your persistent APFS `Disk.img` and cleanly shuts down iOS (`vphone.cmd -Stop`) when GTA VI exits so all installed apps, saves, and settings persist across sessions.
 - **Drag-and-Drop Setup & IPA Sideloading:** Drag your folders or any decrypted `.ipa` file right onto `Play-Pocket-iOS.bat` or `Install-IPA.bat`.
+- **Offline `.ipa` Preflight:** `scripts/ipa_inspect.py` checks any `.ipa` before the VM boots — bundle id, minimum iOS, architectures, FairPlay encryption and code-signature padding — so encrypted App Store dumps fail with a readable reason instead of an app that crashes at launch.
 
 ---
 
@@ -122,6 +123,7 @@ cargo build --release -p larp
 
 ## Compatibility Notes
 - **Works great:** Safari (live internet over QEMU slirp), Settings, AssistiveTouch, and Metal / Unity iOS apps & games (Subway Surfers, Bloons TD 6, Plants vs. Zombies 2, The Battle Cats, Crossy Road, Temple Run 2, Vampire Survivors, etc.).
+- **Instagram:** sideloads like any UIKit app from a decrypted `Instagram.ipa`. The installer preflights the whole bundle (encryption + signature padding) and verifies it on the virtual iPhone afterwards. Requirements, in-game steps, verification checklist and troubleshooting: [IPA/INSTAGRAM.md](IPA/INSTAGRAM.md).
 - **Upstream `vphone` limitations:**
   - **App Store / Apple ID / iMessage** cannot connect on virtual iOS (requires physical Secure Enclave / FairPlay hardware attestation). Use `Install-IPA.bat` to sideload decrypted `.ipa` files.
   - **Legacy OpenGL ES 2.0-only games** (e.g., Geometry Dash, Jetpack Joyride) fail `EAGLContext` creation because Apple's paravirtualized GPU (`AppleParavirtGPU`) is Metal-only.

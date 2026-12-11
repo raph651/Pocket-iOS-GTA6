@@ -22,6 +22,8 @@ Before your first launch of **`Pocket-iOS.exe`**, drop any `.ipa` files directly
 
 ## Compatibility Tips
 - **Works great:** Decrypted **Metal**, **Unity**, and **UIKit** iOS apps & games (e.g., Subway Surfers, Bloons TD 6, Plants vs. Zombies 2, The Battle Cats, Null's Clash, Crossy Road, Temple Run 2, Vampire Survivors).
+- **Instagram:** a decrypted `Instagram.ipa` sideloads like any other UIKit app, with a preflight for encryption/padding and a verification checklist — see [INSTAGRAM.md](INSTAGRAM.md).
+- **Check before you install:** `python scripts/ipa_inspect.py App.ipa` reports bundle id, minimum iOS, architectures, FairPlay encryption and code-signature padding offline, without booting the VM.
 - **Won't run on `vphone`:**
   - **Encrypted App Store IPAs** (must be decrypted `.ipa` files).
   - **Legacy OpenGL ES 2.0-only games** (e.g., Geometry Dash, Jetpack Joyride) — Apple's virtualized `AppleParavirtGPU` only exposes Metal, not OpenGL ES.
