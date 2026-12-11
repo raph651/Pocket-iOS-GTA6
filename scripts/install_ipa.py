@@ -2,7 +2,11 @@
 
 - Automatically boots headless iOS 27 if not running, installs all IPAs, and
   gracefully shuts down to flush Disk.img (unless --keep-running is passed).
-- Automatically fixes LC_CODE_SIGNATURE trailing-padding mismatches on a temp copy.
+- Preflights every .ipa with ``ipa_inspect.py`` so encrypted App Store IPAs and
+  damaged code signatures fail with a readable reason instead of a crash at
+  launch. Instagram gets a full (Frameworks/PlugIns) preflight automatically.
+- Automatically fixes LC_CODE_SIGNATURE trailing-padding mismatches on a temp copy
+  (eagerly, and only when the preflight actually found padding).
 - Automatically applies the verified iOS 27 compatibility fixes:
     * BattleCats_Hacked_By_Buns.ipa: patches _ts_bg_thr SIGBUS crash in RecaptchaInterop
     * PvZ2_Hacked_By_Buns.ipa: bumps CFBundleShortVersionString to 99.9.9 to bypass forced update popup
@@ -16,6 +20,15 @@ import sys
 import tempfile
 import time
 import zipfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+try:
+    import ipa_inspect
+except ImportError:  # keep the installer usable if scripts/ was copied without it
+    ipa_inspect = None
+
+INSTAGRAM_BUNDLE_ID = "com.burbn.instagram"
 
 
 def fix_macho_slice(buf: bytearray, offset: int, size: int) -> bool:
@@ -111,11 +124,60 @@ def vphoned_rpc(vphoned: str, method: str, params: dict) -> str:
     return r.stdout + r.stderr
 
 
+def installed_app(vphoned: str, bundle_id: str) -> dict:
+    """Read back what the VM actually registered for ``bundle_id``."""
+    out = vphoned_rpc(vphoned, "apps.info", {"bundle_id": bundle_id})
+    start = out.find("{")
+    if start < 0:
+        return {}
+    try:
+        return json.loads(out[start:])
+    except ValueError:
+        return {}
+
+
+def preflight(ipa: str, base: str, deep_instagram: bool = True):
+    """Inspect an IPA; returns (report, is_instagram). Never raises."""
+    if ipa_inspect is None:
+        return None, "instagram" in base.lower()
+    try:
+        report = ipa_inspect.inspect_ipa(ipa, deep=False)
+        if report.get("is_instagram") and deep_instagram:
+            report = ipa_inspect.inspect_ipa(ipa, deep=True)
+        return report, bool(report.get("is_instagram"))
+    except Exception as exc:  # a broken parser must not block a working install
+        print(f"  Preflight skipped: {exc}", flush=True)
+        return None, "instagram" in base.lower()
+
+
+def signature_padded(report) -> bool:
+    if not report:
+        return False
+    return any(s.get("signature") in ("padded", "oversized") for s in report.get("slices", []))
+
+
+def report_instagram(vphoned: str, bundle_id: str = INSTAGRAM_BUNDLE_ID) -> None:
+    info = installed_app(vphoned, bundle_id)
+    if info.get("bundle_path"):
+        version = info.get("short_version") or info.get("version") or ""
+        suffix = f" (v{version})" if version else ""
+        print(f"  Instagram installed on the virtual iPhone{suffix}:", flush=True)
+        print(f"    {info['bundle_path']}", flush=True)
+        print("  Open it from the in-game phone: Home -> swipe to the Instagram icon.", flush=True)
+        print("  First launch needs the VM online; see IPA/INSTAGRAM.md for verification.", flush=True)
+    else:
+        print("  Installed, but apps.info did not report Instagram back.", flush=True)
+        print(f"  Check the iOS Home Screen, or query: vphoned.py rpc apps.info "
+              f"{{\"bundle_id\": \"{bundle_id}\"}}", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--vphone-app", required=True)
     ap.add_argument("--vm", required=True)
     ap.add_argument("--keep-running", action="store_true")
+    ap.add_argument("--no-preflight", action="store_true", help="skip ipa_inspect.py checks")
+    ap.add_argument("--strict", action="store_true", help="exit non-zero if any IPA fails")
     ap.add_argument("ipas", nargs="+")
     args = ap.parse_args()
 
@@ -142,22 +204,39 @@ def main():
             print("ERROR: iOS 27 VM did not respond to vphoned.")
             sys.exit(1)
 
+    failed = []
     try:
         for ipa in args.ipas:
             if not os.path.isfile(ipa):
                 print(f"Skipping missing file: {ipa}")
                 continue
             base = os.path.basename(ipa)
+            print(f"\nInstalling {base}...", flush=True)
+
+            report, is_instagram = (None, "instagram" in base.lower())
+            if not args.no_preflight:
+                report, is_instagram = preflight(ipa, base)
+            if report:
+                print(f"  {ipa_inspect.status_line(report)}", flush=True)
+                for warning in report["warnings"]:
+                    print(f"  note: {warning}", flush=True)
+                if report["problems"]:
+                    for problem in report["problems"]:
+                        print(f"  cannot install: {problem}", flush=True)
+                    failed.append(base)
+                    continue
+
             is_bc = "battlecats" in base.lower()
             is_pvz = "pvz2" in base.lower()
-            print(f"\nInstalling {base}...", flush=True)
 
             target = ipa
             tmp = None
-            if is_bc:
+            if is_bc or signature_padded(report):
                 tmp = os.path.join(tempfile.gettempdir(), "pocket_ios_patched_" + base)
-                prepare_ipa(ipa, tmp, patch_bc=True)
+                n = prepare_ipa(ipa, tmp, patch_bc=is_bc)
                 target = tmp
+                if n:
+                    print(f"  Re-aligned {n} Mach-O code signature(s) on a temp copy", flush=True)
 
             r = subprocess.run([sys.executable, vphoned, "install", target], capture_output=True, text=True)
             out = (r.stdout + "\n" + r.stderr).strip()
@@ -188,12 +267,20 @@ def main():
                             print("  Applied PvZ2 offline update-popup bypass (99.9.9)", flush=True)
                     except Exception:
                         pass
+                if is_instagram:
+                    bundle_id = (report or {}).get("bundle_id") or INSTAGRAM_BUNDLE_ID
+                    report_instagram(vphoned, bundle_id)
             else:
+                failed.append(base)
                 print(f"FAILED ({base}): {out}", flush=True)
     finally:
         if started_vm and not args.keep_running:
             print("\nFlushing Disk.img and shutting down headless iOS 27...", flush=True)
             subprocess.run([vphone_cmd, "-VM", args.vm, "-Stop"])
+
+    if failed and args.strict:
+        print(f"\n{len(failed)} IPA(s) not installed: {', '.join(failed)}", flush=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
